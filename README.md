@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # 🎓 ExamGenius AI
 
 ### Transforming Study Materials into Intelligent Examinations
@@ -505,3 +506,6 @@ We believe AI can do more than generate questions. It can assist teachers throug
 **Built with AI, designed for better examinations.**
 
 </p>
+=======
+# MegaHackathon
+>>>>>>> origin/main
