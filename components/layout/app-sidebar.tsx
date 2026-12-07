@@ -1,4 +1,3 @@
-
 "use client";
 
 import {
@@ -59,15 +58,15 @@ export default function AppSidebar({
           {
             title: "STUDENT",
             items: [
-              {
-                name: "Student Performance",
-                icon: ChartNoAxesCombined,
-              },
+              { name: "Student Performance", icon: ChartNoAxesCombined },
             ],
           },
           {
             title: "GENERAL",
-            items: [{ name: "Settings", icon: Settings }],
+            items: [
+              { name: "Settings", icon: Settings },
+              { name: "MEGA AI", icon: Sparkles },
+            ],
           },
         ]
       : role === "teacher"
@@ -81,7 +80,10 @@ export default function AppSidebar({
             },
             {
               title: "GENERAL",
-              items: [{ name: "Settings", icon: Settings }],
+              items: [
+                { name: "Settings", icon: Settings },
+                { name: "MEGA AI", icon: Sparkles },
+              ],
             },
           ]
         : [
@@ -89,15 +91,15 @@ export default function AppSidebar({
               title: "STUDENT WORKSPACE",
               items: [
                 { name: "Dashboard", icon: LayoutDashboard },
-                {
-                  name: "Student Performance",
-                  icon: ChartNoAxesCombined,
-                },
+                { name: "Student Performance", icon: ChartNoAxesCombined },
               ],
             },
             {
               title: "GENERAL",
-              items: [{ name: "Settings", icon: Settings }],
+              items: [
+                { name: "Settings", icon: Settings },
+                { name: "MEGA AI", icon: Sparkles },
+              ],
             },
           ];
 
@@ -167,7 +169,11 @@ export default function AppSidebar({
                     <button
                       key={item.name}
                       onClick={() => {
-                        onNavigate(item.name);
+                        if (item.name === "MEGA AI") {
+                          window.location.href = "/mega-ai";
+                        } else {
+                          onNavigate(item.name);
+                        }
                         onClose?.();
                       }}
                       className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm transition-all ${
