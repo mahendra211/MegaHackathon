@@ -2,6 +2,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
+import { ThemeProvider } from "@/components/theme-provider";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -17,18 +18,19 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: {
-    default: "ExamGenius AI | Intelligent Examination Platform",
-    template: "%s | ExamGenius AI",
+    default: "MEGA ACADEMIC HUB | Intelligent Academic Platform",
+    template: "%s | MEGA ACADEMIC HUB",
   },
   description:
-    "An intelligent AI-powered examination platform for creating, managing, evaluating, and analyzing examinations.",
-  applicationName: "ExamGenius AI",
+    "MEGA ACADEMIC HUB — an intelligent academic ecosystem for learning, examinations, evaluation, and campus collaboration.",
+  applicationName: "MEGA ACADEMIC HUB",
   keywords: [
-    "ExamGenius AI",
-    "AI Examination Platform",
+    "MEGA ACADEMIC HUB",
+    "Mega College",
+    "Academic Platform",
     "AI Education",
-    "Question Generator",
     "Smart Assessment",
+    "Campus Collaboration",
   ],
 };
 
@@ -44,7 +46,7 @@ export default function RootLayout({
       suppressHydrationWarning
     >
       <body className="min-h-full flex flex-col">
-        {children}
+        <ThemeProvider>{children}</ThemeProvider>
       </body>
     </html>
   );

@@ -19,6 +19,11 @@ const pageRoutes: Record<string, string> = {
   Evaluation: "/teacher/evaluation",
   Analytics: "/teacher/analytics",
   "Student Performance": "/student/performance",
+  Announcements: "/campus/announcements",
+  Clubs: "/campus/clubs",
+  Events: "/campus/events",
+  Messages: "/campus/messages",
+  "Academic Calendar": "/campus/calendar",
   Settings: "/settings",
 };
 
@@ -29,6 +34,7 @@ function DashboardContent({
   const router = useRouter();
 
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [selectedPage, setSelectedPage] = useState("Dashboard");
   const [role, setRole] = useState<UserRole>("student");
 
@@ -69,29 +75,13 @@ function DashboardContent({
     loadUserRole();
   }, [router]);
 
-  const activePage =
-    pathname === "/settings"
-      ? "Settings"
-      : pathname === "/teacher/materials"
-        ? "Study Materials"
-        : pathname === "/teacher/questions"
-          ? "Question Bank"
-          : pathname === "/teacher/generate"
-            ? "AI Exam Generator"
-            : pathname === "/teacher/exam-sets"
-              ? "Multiple Exam Sets"
-              : pathname === "/teacher/examinations" ||
-                  pathname.startsWith("/teacher/examinations/")
-                ? "Examinations"
-                : pathname === "/teacher/evaluation"
-                  ? "Evaluation"
-                  : pathname === "/teacher/analytics"
-                    ? "Analytics"
-                    : pathname === "/student/performance"
-                      ? "Student Performance"
-                      : pathname === "/"
-                        ? "Dashboard"
-                        : selectedPage;
+  const matchedPage = Object.entries(pageRoutes).find(
+    ([, route]) =>
+      pathname === route ||
+      (route !== "/" && pathname.startsWith(`${route}/`))
+  )?.[0];
+
+  const activePage = matchedPage ?? selectedPage;
 
   function handleNavigation(page: string) {
     const route = pageRoutes[page];
@@ -111,15 +101,23 @@ function DashboardContent({
         onNavigate={handleNavigation}
         isOpen={mobileOpen}
         onClose={() => setMobileOpen(false)}
+        isCollapsed={sidebarCollapsed}
         role={role}
       />
 
-      <main className="min-h-screen lg:pl-[270px]">
+      <main
+        className={`min-h-screen transition-[padding] duration-300 ease-in-out ${
+          sidebarCollapsed ? "lg:pl-[80px]" : "lg:pl-[270px]"
+        }`}
+      >
         <AppHeader
           title={activePage}
           description={`ExamGenius AI / ${role.toUpperCase()} Workspace`}
           onMenuClick={() => setMobileOpen(true)}
+          onToggleSidebar={() => setSidebarCollapsed((current) => !current)}
+          isSidebarCollapsed={sidebarCollapsed}
         />
+
         {children}
       </main>
     </div>

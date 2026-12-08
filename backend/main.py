@@ -32,9 +32,11 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-    ],
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://localhost:3001",
+    "http://127.0.0.1:3001",
+],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -187,7 +189,14 @@ async def authenticate_api_requests(request: Request, call_next):
 
     role = user.get("role", "student")
 
-    if path.startswith("/api/student/"):
+    if path.startswith("/api/campus/"):
+        if role not in ("student", "teacher", "admin"):
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "Campus access denied."},
+            )
+
+    elif path.startswith("/api/student/"):
         if role not in ("student", "admin"):
             return JSONResponse(
                 status_code=403,
@@ -2042,5 +2051,855 @@ def get_student_performance(request: Request):
             "results": submissions,
         }
 
+    finally:
+        connection.close()
+
+# ==================================================
+# CAMPUS CONNECT: REQUEST MODELS
+# ==================================================
+
+class CampusAnnouncementRequest(BaseModel):
+    title: str = Field(min_length=3, max_length=180)
+    content: str = Field(min_length=1, max_length=12000)
+    category: str = "General"
+    priority: str = Field(default="normal", pattern=r"^(low|normal|high|urgent)$")
+    target_audience: str = Field(default="all", pattern=r"^(all|students|teachers)$")
+    status: str = Field(default="published", pattern=r"^(published|draft|archived)$")
+    expires_at: str | None = None
+
+
+class CampusClubRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    description: str = Field(default="", max_length=5000)
+    category: str = Field(default="General", max_length=80)
+    faculty_advisor_id: str | None = None
+
+
+class CampusEventRequest(BaseModel):
+    title: str = Field(min_length=3, max_length=180)
+    description: str = Field(default="", max_length=10000)
+    event_type: str = Field(default="General", max_length=80)
+    venue: str = Field(default="", max_length=250)
+    starts_at: str = Field(min_length=1)
+    ends_at: str | None = None
+    capacity: int | None = Field(default=None, gt=0)
+    registration_deadline: str | None = None
+    status: str = Field(default="published", pattern=r"^(published|cancelled|completed)$")
+
+
+class CampusMessageRequest(BaseModel):
+    recipient_user_id: str = Field(min_length=1, max_length=128)
+    subject: str = Field(min_length=1, max_length=180)
+    message: str = Field(min_length=1, max_length=10000)
+
+
+class AcademicCalendarRequest(BaseModel):
+    title: str = Field(min_length=3, max_length=180)
+    description: str = Field(default="", max_length=10000)
+    category: str = Field(default="Academic", max_length=80)
+    starts_at: str = Field(min_length=1)
+    ends_at: str | None = None
+    target_audience: str = Field(default="all", pattern=r"^(all|students|teachers)$")
+    status: str = Field(default="published", pattern=r"^(published|draft|archived)$")
+
+
+# ==================================================
+# CAMPUS CONNECT: SHARED HELPERS
+# ==================================================
+
+def require_campus_roles(user, allowed_roles):
+    if user.get("role") not in allowed_roles:
+        raise HTTPException(
+            status_code=403,
+            detail="You do not have permission to perform this action.",
+        )
+
+
+def campus_audience_filter(user):
+    role = user.get("role", "student")
+    if role == "admin":
+        return " AND target_audience IN ('all', 'students', 'teachers')"
+    if role == "teacher":
+        return " AND target_audience IN ('all', 'teachers')"
+    return " AND target_audience IN ('all', 'students')"
+
+
+
+def get_campus_message_recipients(access_token: str, recipient_id: str | None = None):
+    if not SUPABASE_URL or not SUPABASE_PUBLISHABLE_KEY:
+        raise HTTPException(
+            status_code=503,
+            detail="Supabase authentication is not configured.",
+        )
+
+    try:
+        response = requests.post(
+            f"{SUPABASE_URL}/rest/v1/rpc/get_campus_message_recipients",
+            headers={
+                "apikey": SUPABASE_PUBLISHABLE_KEY,
+                "Authorization": f"Bearer {access_token}",
+                "Content-Type": "application/json",
+            },
+            json={"p_recipient_id": recipient_id},
+            timeout=10,
+        )
+    except requests.RequestException:
+        raise HTTPException(
+            status_code=503,
+            detail="Could not load campus message recipients.",
+        )
+
+    if response.status_code != 200:
+        raise HTTPException(
+            status_code=503,
+            detail="Supabase recipient lookup failed.",
+        )
+
+    recipients = response.json()
+
+    if not isinstance(recipients, list):
+        raise HTTPException(
+            status_code=503,
+            detail="Invalid recipient lookup response.",
+        )
+
+    return recipients
+
+
+def get_supabase_profile(user_id: str, access_token: str):
+    recipients = get_campus_message_recipients(
+        access_token,
+        recipient_id=user_id,
+    )
+
+    if not recipients:
+        raise HTTPException(
+            status_code=404,
+            detail="Recipient not found or messaging is not permitted.",
+        )
+
+    return recipients[0]
+
+
+
+@app.get("/api/campus/message-recipients")
+def list_campus_message_recipients(request: Request):
+    user = get_current_user(request)
+
+    authorization = request.headers.get("Authorization", "")
+    access_token = authorization.split(" ", 1)[-1].strip()
+
+    recipients = get_campus_message_recipients(access_token)
+
+    return {
+        "success": True,
+        "total": len(recipients),
+        "recipients": recipients,
+    }
+
+
+
+def campus_record_or_404(connection, table, record_id):
+    # Table names are selected only by fixed internal route handlers.
+    row = connection.execute(
+        f"SELECT * FROM {table} WHERE id = ?",
+        (record_id,),
+    ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Campus record not found.")
+    return row
+
+
+def ensure_record_owner_or_admin(record, user, owner_column):
+    if user.get("role") == "admin":
+        return
+    if record[owner_column] != user["id"]:
+        raise HTTPException(status_code=404, detail="Campus record not found.")
+
+
+# ==================================================
+# CAMPUS ANNOUNCEMENTS
+# ==================================================
+
+@app.get("/api/campus/announcements")
+def list_campus_announcements(request: Request):
+    user = get_current_user(request)
+    connection = get_connection()
+    try:
+        audience_filter = campus_audience_filter(user)
+        rows = connection.execute(
+            f"""
+            SELECT *
+            FROM campus_announcements
+            WHERE status = 'published'
+              AND (expires_at IS NULL OR expires_at = '' OR expires_at >= CURRENT_TIMESTAMP)
+              {audience_filter}
+            ORDER BY
+                CASE priority
+                    WHEN 'urgent' THEN 1
+                    WHEN 'high' THEN 2
+                    WHEN 'normal' THEN 3
+                    ELSE 4
+                END,
+                created_at DESC
+            """
+        ).fetchall()
+        return {
+            "success": True,
+            "total": len(rows),
+            "announcements": [dict(row) for row in rows],
+        }
+    finally:
+        connection.close()
+
+
+@app.post("/api/campus/announcements")
+def create_campus_announcement(payload: CampusAnnouncementRequest, request: Request):
+    user = get_current_user(request)
+    require_campus_roles(user, ("teacher", "admin"))
+    connection = get_connection()
+    try:
+        cursor = connection.execute(
+            """
+            INSERT INTO campus_announcements (
+                title, content, category, priority, target_audience,
+                author_user_id, author_name, status, expires_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                payload.title.strip(),
+                payload.content.strip(),
+                payload.category.strip(),
+                payload.priority,
+                payload.target_audience,
+                user["id"],
+                user.get("full_name") or "Campus Staff",
+                payload.status,
+                payload.expires_at,
+            ),
+        )
+        connection.commit()
+        return {
+            "success": True,
+            "message": "Announcement created successfully.",
+            "announcement_id": cursor.lastrowid,
+        }
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+@app.put("/api/campus/announcements/{announcement_id}")
+def update_campus_announcement(
+    announcement_id: int,
+    payload: CampusAnnouncementRequest,
+    request: Request,
+):
+    user = get_current_user(request)
+    require_campus_roles(user, ("teacher", "admin"))
+    connection = get_connection()
+    try:
+        row = campus_record_or_404(connection, "campus_announcements", announcement_id)
+        ensure_record_owner_or_admin(row, user, "author_user_id")
+        connection.execute(
+            """
+            UPDATE campus_announcements
+            SET title = ?, content = ?, category = ?, priority = ?,
+                target_audience = ?, status = ?, expires_at = ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (
+                payload.title.strip(),
+                payload.content.strip(),
+                payload.category.strip(),
+                payload.priority,
+                payload.target_audience,
+                payload.status,
+                payload.expires_at,
+                announcement_id,
+            ),
+        )
+        connection.commit()
+        return {"success": True, "message": "Announcement updated successfully."}
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+@app.delete("/api/campus/announcements/{announcement_id}")
+def delete_campus_announcement(announcement_id: int, request: Request):
+    user = get_current_user(request)
+    require_campus_roles(user, ("teacher", "admin"))
+    connection = get_connection()
+    try:
+        row = campus_record_or_404(connection, "campus_announcements", announcement_id)
+        ensure_record_owner_or_admin(row, user, "author_user_id")
+        connection.execute(
+            "DELETE FROM campus_announcements WHERE id = ?",
+            (announcement_id,),
+        )
+        connection.commit()
+        return {"success": True, "message": "Announcement deleted successfully."}
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+# ==================================================
+# CAMPUS CLUBS AND MEMBERSHIPS
+# ==================================================
+
+@app.get("/api/campus/clubs")
+def list_campus_clubs(request: Request):
+    user = get_current_user(request)
+    connection = get_connection()
+    try:
+        rows = connection.execute(
+            """
+            SELECT
+                c.*,
+                COUNT(CASE WHEN cm.status = 'active' THEN 1 END) AS member_count,
+                MAX(CASE WHEN cm.student_user_id = ? AND cm.status = 'active'
+                    THEN 1 ELSE 0 END) AS joined_by_me
+            FROM campus_clubs c
+            LEFT JOIN club_memberships cm ON cm.club_id = c.id
+            WHERE c.status = 'active'
+            GROUP BY c.id
+            ORDER BY c.created_at DESC
+            """,
+            (user["id"],),
+        ).fetchall()
+        return {"success": True, "total": len(rows), "clubs": [dict(row) for row in rows]}
+    finally:
+        connection.close()
+
+
+@app.post("/api/campus/clubs")
+def create_campus_club(payload: CampusClubRequest, request: Request):
+    user = get_current_user(request)
+    require_campus_roles(user, ("teacher", "admin"))
+    connection = get_connection()
+    try:
+        cursor = connection.execute(
+            """
+            INSERT INTO campus_clubs (
+                name, description, category, faculty_advisor_id,
+                created_by_user_id, created_by_name, status
+            )
+            VALUES (?, ?, ?, ?, ?, ?, 'active')
+            """,
+            (
+                payload.name.strip(),
+                payload.description.strip(),
+                payload.category.strip(),
+                payload.faculty_advisor_id,
+                user["id"],
+                user.get("full_name") or "Campus Staff",
+            ),
+        )
+        connection.commit()
+        return {"success": True, "message": "Club created successfully.", "club_id": cursor.lastrowid}
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+@app.post("/api/campus/clubs/{club_id}/join")
+def join_campus_club(club_id: int, request: Request):
+    user = get_current_user(request)
+    require_campus_roles(user, ("student",))
+    connection = get_connection()
+    try:
+        club = campus_record_or_404(connection, "campus_clubs", club_id)
+        if club["status"] != "active":
+            raise HTTPException(status_code=400, detail="This club is not accepting members.")
+        existing = connection.execute(
+            """
+            SELECT id, status FROM club_memberships
+            WHERE club_id = ? AND student_user_id = ?
+            """,
+            (club_id, user["id"]),
+        ).fetchone()
+
+        if existing and existing["status"] == "active":
+            raise HTTPException(status_code=409, detail="You have already joined this club.")
+
+        if existing:
+            connection.execute(
+                """
+                UPDATE club_memberships
+                SET student_name = ?, status = 'active', joined_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                """,
+                (user.get("full_name") or "Student", existing["id"]),
+            )
+        else:
+            connection.execute(
+                """
+                INSERT INTO club_memberships (club_id, student_user_id, student_name, status)
+                VALUES (?, ?, ?, 'active')
+                """,
+                (club_id, user["id"], user.get("full_name") or "Student"),
+            )
+        connection.commit()
+        return {"success": True, "message": "You joined the club successfully."}
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+@app.delete("/api/campus/clubs/{club_id}/leave")
+def leave_campus_club(club_id: int, request: Request):
+    user = get_current_user(request)
+    require_campus_roles(user, ("student",))
+    connection = get_connection()
+    try:
+        membership = connection.execute(
+            """
+            SELECT id FROM club_memberships
+            WHERE club_id = ? AND student_user_id = ? AND status = 'active'
+            """,
+            (club_id, user["id"]),
+        ).fetchone()
+        if membership is None:
+            raise HTTPException(status_code=404, detail="Active club membership not found.")
+        connection.execute(
+            "UPDATE club_memberships SET status = 'left' WHERE id = ?",
+            (membership["id"],),
+        )
+        connection.commit()
+        return {"success": True, "message": "You left the club successfully."}
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+# ==================================================
+# CAMPUS EVENTS AND REGISTRATIONS
+# ==================================================
+
+@app.get("/api/campus/events")
+def list_campus_events(request: Request):
+    user = get_current_user(request)
+    connection = get_connection()
+    try:
+        rows = connection.execute(
+            """
+            SELECT
+                e.*,
+                COUNT(CASE WHEN er.status = 'registered' THEN 1 END) AS registration_count,
+                MAX(CASE WHEN er.student_user_id = ? AND er.status = 'registered'
+                    THEN 1 ELSE 0 END) AS registered_by_me
+            FROM campus_events e
+            LEFT JOIN event_registrations er ON er.event_id = e.id
+            WHERE e.status = 'published'
+            GROUP BY e.id
+            ORDER BY e.starts_at ASC
+            """,
+            (user["id"],),
+        ).fetchall()
+        return {"success": True, "total": len(rows), "events": [dict(row) for row in rows]}
+    finally:
+        connection.close()
+
+
+@app.post("/api/campus/events")
+def create_campus_event(payload: CampusEventRequest, request: Request):
+    user = get_current_user(request)
+    require_campus_roles(user, ("teacher", "admin"))
+    connection = get_connection()
+    try:
+        cursor = connection.execute(
+            """
+            INSERT INTO campus_events (
+                title, description, event_type, venue, starts_at, ends_at,
+                organizer_user_id, organizer_name, capacity,
+                registration_deadline, status
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                payload.title.strip(),
+                payload.description.strip(),
+                payload.event_type.strip(),
+                payload.venue.strip(),
+                payload.starts_at,
+                payload.ends_at,
+                user["id"],
+                user.get("full_name") or "Campus Staff",
+                payload.capacity,
+                payload.registration_deadline,
+                payload.status,
+            ),
+        )
+        connection.commit()
+        return {"success": True, "message": "Event created successfully.", "event_id": cursor.lastrowid}
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+@app.post("/api/campus/events/{event_id}/register")
+def register_for_campus_event(event_id: int, request: Request):
+    user = get_current_user(request)
+    require_campus_roles(user, ("student",))
+    connection = get_connection()
+    try:
+        event = campus_record_or_404(connection, "campus_events", event_id)
+        if event["status"] != "published":
+            raise HTTPException(status_code=400, detail="This event is not open for registration.")
+
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc).isoformat()
+        deadline = event["registration_deadline"]
+        if deadline and deadline < now:
+            raise HTTPException(status_code=400, detail="The registration deadline has passed.")
+
+        existing = connection.execute(
+            """
+            SELECT id, status FROM event_registrations
+            WHERE event_id = ? AND student_user_id = ?
+            """,
+            (event_id, user["id"]),
+        ).fetchone()
+        if existing and existing["status"] == "registered":
+            raise HTTPException(status_code=409, detail="You are already registered for this event.")
+
+        count = connection.execute(
+            """
+            SELECT COUNT(*) AS total FROM event_registrations
+            WHERE event_id = ? AND status = 'registered'
+            """,
+            (event_id,),
+        ).fetchone()["total"]
+
+        if event["capacity"] is not None and count >= event["capacity"]:
+            raise HTTPException(status_code=409, detail="This event has reached its registration capacity.")
+
+        if existing:
+            connection.execute(
+                """
+                UPDATE event_registrations
+                SET student_name = ?, status = 'registered', registered_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                """,
+                (user.get("full_name") or "Student", existing["id"]),
+            )
+        else:
+            connection.execute(
+                """
+                INSERT INTO event_registrations (
+                    event_id, student_user_id, student_name, status
+                )
+                VALUES (?, ?, ?, 'registered')
+                """,
+                (event_id, user["id"], user.get("full_name") or "Student"),
+            )
+        connection.commit()
+        return {"success": True, "message": "Event registration completed successfully."}
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+@app.delete("/api/campus/events/{event_id}/register")
+def cancel_campus_event_registration(event_id: int, request: Request):
+    user = get_current_user(request)
+    require_campus_roles(user, ("student",))
+    connection = get_connection()
+    try:
+        cursor = connection.execute(
+            """
+            UPDATE event_registrations
+            SET status = 'cancelled'
+            WHERE event_id = ? AND student_user_id = ? AND status = 'registered'
+            """,
+            (event_id, user["id"]),
+        )
+        if cursor.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Active event registration not found.")
+        connection.commit()
+        return {"success": True, "message": "Event registration cancelled."}
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+# ==================================================
+# PRIVATE CAMPUS MESSAGING
+# ==================================================
+
+@app.post("/api/campus/messages")
+def send_campus_message(payload: CampusMessageRequest, request: Request):
+    user = get_current_user(request)
+    recipient_id = payload.recipient_user_id.strip()
+    if recipient_id == user["id"]:
+        raise HTTPException(status_code=400, detail="You cannot send a message to yourself.")
+
+    access_token = request.headers.get("Authorization", "").split(" ", 1)[-1].strip()
+    recipient = get_supabase_profile(recipient_id, access_token)
+    sender_role = user.get("role")
+    recipient_role = recipient.get("role")
+
+    allowed = (
+        sender_role == "admin"
+        or (sender_role == "student" and recipient_role in ("teacher", "admin"))
+        or (sender_role == "teacher" and recipient_role in ("student", "admin"))
+    )
+    if not allowed:
+        raise HTTPException(
+            status_code=403,
+            detail="Messaging is limited to student–teacher communication and admin support.",
+        )
+
+    connection = get_connection()
+    try:
+        cursor = connection.execute(
+            """
+            INSERT INTO campus_messages (
+                sender_user_id, sender_name, sender_role,
+                recipient_user_id, recipient_name, subject, message, status
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'unread')
+            """,
+            (
+                user["id"],
+                user.get("full_name") or "Campus User",
+                sender_role,
+                recipient["id"],
+                recipient.get("full_name") or "Campus User",
+                payload.subject.strip(),
+                payload.message.strip(),
+            ),
+        )
+        connection.commit()
+        return {"success": True, "message": "Message sent successfully.", "message_id": cursor.lastrowid}
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+@app.get("/api/campus/messages")
+def list_campus_messages(request: Request, mailbox: str = "inbox"):
+    user = get_current_user(request)
+    if mailbox not in ("inbox", "sent"):
+        raise HTTPException(status_code=400, detail="Mailbox must be 'inbox' or 'sent'.")
+    column = "recipient_user_id" if mailbox == "inbox" else "sender_user_id"
+    connection = get_connection()
+    try:
+        rows = connection.execute(
+            f"""
+            SELECT *
+            FROM campus_messages
+            WHERE {column} = ?
+            ORDER BY created_at DESC
+            """,
+            (user["id"],),
+        ).fetchall()
+        return {"success": True, "total": len(rows), "messages": [dict(row) for row in rows]}
+    finally:
+        connection.close()
+
+
+@app.get("/api/campus/messages/{message_id}")
+def read_campus_message(message_id: int, request: Request):
+    user = get_current_user(request)
+    connection = get_connection()
+    try:
+        message = connection.execute(
+            """
+            SELECT * FROM campus_messages
+            WHERE id = ? AND (sender_user_id = ? OR recipient_user_id = ?)
+            """,
+            (message_id, user["id"], user["id"]),
+        ).fetchone()
+        if message is None:
+            raise HTTPException(status_code=404, detail="Message not found.")
+        if message["recipient_user_id"] == user["id"] and message["status"] == "unread":
+            connection.execute(
+                """
+                UPDATE campus_messages
+                SET status = 'read', read_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                """,
+                (message_id,),
+            )
+            connection.commit()
+        return {"success": True, "message": dict(message)}
+    finally:
+        connection.close()
+
+
+# ==================================================
+# ACADEMIC CALENDAR
+# ==================================================
+
+@app.get("/api/campus/calendar")
+def list_academic_calendar(request: Request):
+    user = get_current_user(request)
+    connection = get_connection()
+    try:
+        audience_filter = campus_audience_filter(user)
+        rows = connection.execute(
+            f"""
+            SELECT *
+            FROM academic_calendar_items
+            WHERE status = 'published'
+              {audience_filter}
+            ORDER BY starts_at ASC
+            """
+        ).fetchall()
+        return {"success": True, "total": len(rows), "items": [dict(row) for row in rows]}
+    finally:
+        connection.close()
+
+
+@app.post("/api/campus/calendar")
+def create_academic_calendar_item(payload: AcademicCalendarRequest, request: Request):
+    user = get_current_user(request)
+    require_campus_roles(user, ("teacher", "admin"))
+    connection = get_connection()
+    try:
+        cursor = connection.execute(
+            """
+            INSERT INTO academic_calendar_items (
+                title, description, category, starts_at, ends_at,
+                target_audience, created_by_user_id, created_by_name, status
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                payload.title.strip(),
+                payload.description.strip(),
+                payload.category.strip(),
+                payload.starts_at,
+                payload.ends_at,
+                payload.target_audience,
+                user["id"],
+                user.get("full_name") or "Campus Staff",
+                payload.status,
+            ),
+        )
+        connection.commit()
+        return {
+            "success": True,
+            "message": "Calendar item created successfully.",
+            "calendar_item_id": cursor.lastrowid,
+        }
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+@app.put("/api/campus/calendar/{item_id}")
+def update_academic_calendar_item(
+    item_id: int,
+    payload: AcademicCalendarRequest,
+    request: Request,
+):
+    user = get_current_user(request)
+    require_campus_roles(user, ("teacher", "admin"))
+    connection = get_connection()
+    try:
+        item = campus_record_or_404(connection, "academic_calendar_items", item_id)
+        ensure_record_owner_or_admin(item, user, "created_by_user_id")
+        connection.execute(
+            """
+            UPDATE academic_calendar_items
+            SET title = ?, description = ?, category = ?, starts_at = ?,
+                ends_at = ?, target_audience = ?, status = ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (
+                payload.title.strip(),
+                payload.description.strip(),
+                payload.category.strip(),
+                payload.starts_at,
+                payload.ends_at,
+                payload.target_audience,
+                payload.status,
+                item_id,
+            ),
+        )
+        connection.commit()
+        return {"success": True, "message": "Calendar item updated successfully."}
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+@app.delete("/api/campus/calendar/{item_id}")
+def delete_academic_calendar_item(item_id: int, request: Request):
+    user = get_current_user(request)
+    require_campus_roles(user, ("teacher", "admin"))
+    connection = get_connection()
+    try:
+        item = campus_record_or_404(connection, "academic_calendar_items", item_id)
+        ensure_record_owner_or_admin(item, user, "created_by_user_id")
+        connection.execute(
+            "DELETE FROM academic_calendar_items WHERE id = ?",
+            (item_id,),
+        )
+        connection.commit()
+        return {"success": True, "message": "Calendar item deleted successfully."}
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+# ==================================================
+# ADMIN CAMPUS OVERVIEW
+# ==================================================
+
+@app.get("/api/campus/admin/overview")
+def campus_admin_overview(request: Request):
+    user = get_current_user(request)
+    require_campus_roles(user, ("admin",))
+    connection = get_connection()
+    try:
+        counts = {}
+        count_queries = {
+            "announcements": "SELECT COUNT(*) FROM campus_announcements",
+            "clubs": "SELECT COUNT(*) FROM campus_clubs WHERE status = 'active'",
+            "club_memberships": "SELECT COUNT(*) FROM club_memberships WHERE status = 'active'",
+            "events": "SELECT COUNT(*) FROM campus_events WHERE status = 'published'",
+            "event_registrations": "SELECT COUNT(*) FROM event_registrations WHERE status = 'registered'",
+            "messages": "SELECT COUNT(*) FROM campus_messages",
+            "unread_messages": "SELECT COUNT(*) FROM campus_messages WHERE status = 'unread'",
+            "calendar_items": "SELECT COUNT(*) FROM academic_calendar_items WHERE status = 'published'",
+        }
+        for key, query in count_queries.items():
+            counts[key] = connection.execute(query).fetchone()[0]
+
+        return {"success": True, "overview": counts}
     finally:
         connection.close()

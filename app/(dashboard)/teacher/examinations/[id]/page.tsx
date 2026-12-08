@@ -24,7 +24,8 @@ import {
   BrainCircuit,
   Check,
   X,
-  Send,
+  Search,
+  Filter,
 } from "lucide-react";
 
 interface QualityCheck {
@@ -173,6 +174,19 @@ function formatDate(value: string) {
   return date.toLocaleString();
 }
 
+function getStatusStyle(status: string) {
+  switch (status) {
+    case "approved":
+      return "bg-emerald-500/10 text-emerald-700 border-emerald-500/20";
+    case "rejected":
+      return "bg-red-500/10 text-red-700 border-red-500/20";
+    case "review_required":
+      return "bg-amber-500/10 text-amber-700 border-amber-500/20";
+    default:
+      return "bg-blue-500/10 text-blue-700 border-blue-500/20";
+  }
+}
+
 export default function ExaminationDetailsPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
@@ -190,6 +204,9 @@ export default function ExaminationDetailsPage() {
   const [reviewingId, setReviewingId] = useState<number | null>(null);
   const [reviewMarks, setReviewMarks] = useState<Record<number, string>>({});
   const [submissionMessage, setSubmissionMessage] = useState("");
+
+  const [submissionSearch, setSubmissionSearch] = useState("");
+  const [submissionFilter, setSubmissionFilter] = useState("all");
 
   // Load examination
   useEffect(() => {
@@ -374,6 +391,38 @@ export default function ExaminationDetailsPage() {
     [sections]
   );
 
+  const pendingCount = submissions.filter(
+    (item) => item.teacher_status === "pending"
+  ).length;
+
+  const reviewCount = submissions.filter(
+    (item) => item.teacher_status === "review_required"
+  ).length;
+
+  const approvedCount = submissions.filter(
+    (item) => item.teacher_status === "approved"
+  ).length;
+
+  const rejectedCount = submissions.filter(
+    (item) => item.teacher_status === "rejected"
+  ).length;
+
+  const filteredSubmissions = useMemo(() => {
+    const search = submissionSearch.toLowerCase().trim();
+
+    return submissions.filter((submission) => {
+      const matchesSearch =
+        submission.student_name.toLowerCase().includes(search) ||
+        String(submission.id).includes(search);
+
+      const matchesStatus =
+        submissionFilter === "all" ||
+        submission.teacher_status === submissionFilter;
+
+      return matchesSearch && matchesStatus;
+    });
+  }, [submissions, submissionSearch, submissionFilter]);
+
   if (loading) {
     return (
       <div className="flex min-h-[60vh] flex-col items-center justify-center gap-3 text-muted-foreground">
@@ -423,18 +472,6 @@ export default function ExaminationDetailsPage() {
       : exam.status.toLowerCase() === "approved"
         ? "bg-blue-500/10 text-blue-600"
         : "bg-amber-500/10 text-amber-600";
-
-  const pendingCount = submissions.filter(
-    (item) => item.teacher_status === "pending"
-  ).length;
-
-  const reviewCount = submissions.filter(
-    (item) => item.teacher_status === "review_required"
-  ).length;
-
-  const approvedCount = submissions.filter(
-    (item) => item.teacher_status === "approved"
-  ).length;
 
   return (
     <div className="mx-auto max-w-7xl space-y-8 p-4 pb-12 sm:p-6 lg:p-8">
@@ -714,39 +751,45 @@ export default function ExaminationDetailsPage() {
             <div className="rounded-2xl border bg-card p-5 lg:col-span-2">
               <h3 className="mb-4 font-semibold">Validation Checklist</h3>
 
-              <div className="space-y-3">
-                {checks.map((check, index) => (
-                  <div
-                    key={`${check.name}-${index}`}
-                    className="flex items-start justify-between gap-3 rounded-xl bg-muted/50 p-3"
-                  >
-                    <div className="flex items-start gap-3">
-                      {check.passed ? (
-                        <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
-                      ) : (
-                        <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
-                      )}
-
-                      <div>
-                        <p className="text-sm font-medium">{check.name}</p>
-                        <p className="mt-1 text-xs text-muted-foreground">
-                          {check.passed
-                            ? "Validation passed"
-                            : "Manual review required"}
-                        </p>
-                      </div>
-                    </div>
-
-                    <span
-                      className={`text-xs font-semibold ${
-                        check.passed ? "text-emerald-600" : "text-amber-600"
-                      }`}
+              {checks.length > 0 ? (
+                <div className="space-y-3">
+                  {checks.map((check, index) => (
+                    <div
+                      key={`${check.name}-${index}`}
+                      className="flex items-start justify-between gap-3 rounded-xl bg-muted/50 p-3"
                     >
-                      {check.passed ? "Passed" : "Failed"}
-                    </span>
-                  </div>
-                ))}
-              </div>
+                      <div className="flex items-start gap-3">
+                        {check.passed ? (
+                          <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
+                        ) : (
+                          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+                        )}
+
+                        <div>
+                          <p className="text-sm font-medium">{check.name}</p>
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            {check.passed
+                              ? "Validation passed"
+                              : "Manual review required"}
+                          </p>
+                        </div>
+                      </div>
+
+                      <span
+                        className={`text-xs font-semibold ${
+                          check.passed ? "text-emerald-600" : "text-amber-600"
+                        }`}
+                      >
+                        {check.passed ? "Passed" : "Failed"}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  No individual validation checks were saved.
+                </p>
+              )}
             </div>
 
             {issues.length > 0 && (
@@ -776,7 +819,7 @@ export default function ExaminationDetailsPage() {
         )}
       </section>
 
-      {/* Student Submissions and Evaluation */}
+      {/* Student Submissions */}
       <section className="space-y-5" id="student-submissions">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -792,7 +835,7 @@ export default function ExaminationDetailsPage() {
           <button
             onClick={fetchSubmissions}
             disabled={submissionLoading}
-            className="inline-flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-medium hover:bg-muted disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-medium transition hover:bg-muted disabled:opacity-50"
           >
             <RefreshCw
               className={`h-4 w-4 ${submissionLoading ? "animate-spin" : ""}`}
@@ -801,7 +844,8 @@ export default function ExaminationDetailsPage() {
           </button>
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-3">
+        {/* Submission Statistics */}
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <InfoCard
             icon={<Users className="h-5 w-5" />}
             label="Total Submissions"
@@ -817,11 +861,92 @@ export default function ExaminationDetailsPage() {
           />
 
           <InfoCard
-            icon={<ShieldCheck className="h-5 w-5" />}
+            icon={<Clock className="h-5 w-5" />}
             label="Awaiting Review"
             value={String(reviewCount)}
-            description={`${approvedCount} approved`}
+            description="Require teacher approval"
           />
+
+          <InfoCard
+            icon={<CheckCircle2 className="h-5 w-5" />}
+            label="Approved"
+            value={String(approvedCount)}
+            description={`${rejectedCount} rejected`}
+          />
+        </div>
+
+        {/* Search and Filters */}
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                Manage submissions
+              </h3>
+              <p className="mt-1 text-xs text-slate-500">
+                Search students or filter submissions by review status.
+              </p>
+            </div>
+
+            <div className="flex flex-col gap-3 sm:flex-row">
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  value={submissionSearch}
+                  onChange={(e) => setSubmissionSearch(e.target.value)}
+                  placeholder="Search student or ID..."
+                  className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-4 text-sm outline-none transition focus:border-indigo-400 focus:bg-white focus:ring-4 focus:ring-indigo-50 sm:w-64"
+                />
+              </div>
+
+              <div className="relative">
+                <Filter className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <select
+                  value={submissionFilter}
+                  onChange={(e) => setSubmissionFilter(e.target.value)}
+                  className="h-11 w-full appearance-none rounded-xl border border-slate-200 bg-white pl-10 pr-9 text-sm font-medium text-slate-700 outline-none focus:border-indigo-400 sm:w-56"
+                >
+                  <option value="all">All submissions</option>
+                  <option value="pending">Pending AI evaluation</option>
+                  <option value="review_required">Awaiting teacher review</option>
+                  <option value="approved">Approved</option>
+                  <option value="rejected">Rejected</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-4 flex flex-wrap gap-2">
+            {[
+              { label: "All", value: "all", count: submissions.length },
+              { label: "Pending", value: "pending", count: pendingCount },
+              { label: "Review", value: "review_required", count: reviewCount },
+              { label: "Approved", value: "approved", count: approvedCount },
+              { label: "Rejected", value: "rejected", count: rejectedCount },
+            ].map((item) => (
+              <button
+                key={item.value}
+                onClick={() => setSubmissionFilter(item.value)}
+                className={`rounded-full px-3 py-1.5 text-xs font-semibold transition ${
+                  submissionFilter === item.value
+                    ? "bg-indigo-600 text-white shadow-sm"
+                    : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                }`}
+              >
+                {item.label}
+                <span className="ml-1.5 opacity-70">{item.count}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="mt-4 border-t border-slate-100 pt-3">
+            <p className="text-xs text-slate-500">
+              Showing{" "}
+              <span className="font-semibold text-slate-800">
+                {filteredSubmissions.length}
+              </span>{" "}
+              of {submissions.length} submissions
+            </p>
+          </div>
         </div>
 
         {submissionMessage && (
@@ -851,68 +976,97 @@ export default function ExaminationDetailsPage() {
               Student submissions for this examination will appear here.
             </p>
           </div>
+        ) : filteredSubmissions.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-10 text-center">
+            <Search className="mx-auto h-8 w-8 text-slate-400" />
+            <h3 className="mt-3 text-sm font-bold text-slate-800">
+              No matching submissions
+            </h3>
+            <p className="mt-1 text-xs text-slate-500">
+              Try another student name or review status.
+            </p>
+            <button
+              onClick={() => {
+                setSubmissionSearch("");
+                setSubmissionFilter("all");
+              }}
+              className="mt-4 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-700"
+            >
+              Clear filters
+            </button>
+          </div>
         ) : (
           <div className="space-y-5">
-            {submissions.map((submission) => {
+            {filteredSubmissions.map((submission) => {
               const status = submission.teacher_status || "pending";
-
-              const statusStyle =
-                status === "approved"
-                  ? "bg-emerald-500/10 text-emerald-700"
-                  : status === "rejected"
-                    ? "bg-red-500/10 text-red-700"
-                    : status === "review_required"
-                      ? "bg-amber-500/10 text-amber-700"
-                      : "bg-blue-500/10 text-blue-700";
 
               return (
                 <article
                   key={submission.id}
-                  className="space-y-5 rounded-2xl border bg-card p-5 sm:p-6"
+                  className="space-y-5 rounded-2xl border bg-card p-5 transition hover:border-primary/30 hover:shadow-sm sm:p-6"
                 >
+                  {/* Student Header */}
                   <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <h3 className="text-lg font-bold">
-                        {submission.student_name}
-                      </h3>
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        Submission #{submission.id} ·{" "}
-                        {formatDate(submission.submitted_at)}
-                      </p>
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-indigo-500/10 text-sm font-bold text-indigo-600">
+                        {submission.student_name
+                          .split(" ")
+                          .filter(Boolean)
+                          .slice(0, 2)
+                          .map((part) => part[0])
+                          .join("")
+                          .toUpperCase()}
+                      </div>
+
+                      <div>
+                        <h3 className="text-lg font-bold">
+                          {submission.student_name}
+                        </h3>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          Submission #{submission.id} ·{" "}
+                          {formatDate(submission.submitted_at)}
+                        </p>
+                      </div>
                     </div>
 
                     <span
-                      className={`rounded-full px-3 py-1.5 text-xs font-semibold capitalize ${statusStyle}`}
+                      className={`rounded-full border px-3 py-1.5 text-xs font-semibold capitalize ${getStatusStyle(status)}`}
                     >
                       {status.replace("_", " ")}
                     </span>
                   </div>
 
-                  {/* Student answers */}
+                  {/* Student Answers */}
                   <div className="space-y-3">
                     <h4 className="flex items-center gap-2 text-sm font-semibold">
                       <FileText className="h-4 w-4 text-primary" />
                       Student Answers
                     </h4>
 
-                    {Object.entries(submission.answers || {}).map(
-                      ([question, answer]) => (
-                        <div
-                          key={question}
-                          className="rounded-xl bg-muted/50 p-4"
-                        >
-                          <p className="mb-2 text-xs font-semibold uppercase text-muted-foreground">
-                            {question.replace(/_/g, " ")}
-                          </p>
-                          <p className="whitespace-pre-wrap break-words text-sm leading-6">
-                            {answer}
-                          </p>
-                        </div>
+                    {Object.entries(submission.answers || {}).length > 0 ? (
+                      Object.entries(submission.answers || {}).map(
+                        ([question, answer]) => (
+                          <div
+                            key={question}
+                            className="rounded-xl bg-muted/50 p-4"
+                          >
+                            <p className="mb-2 text-xs font-semibold uppercase text-muted-foreground">
+                              {question.replace(/_/g, " ")}
+                            </p>
+                            <p className="whitespace-pre-wrap break-words text-sm leading-6">
+                              {answer || "No answer provided."}
+                            </p>
+                          </div>
+                        )
                       )
+                    ) : (
+                      <p className="rounded-xl bg-muted/50 p-4 text-sm text-muted-foreground">
+                        No individual answers were returned for this submission.
+                      </p>
                     )}
                   </div>
 
-                  {/* AI evaluation results */}
+                  {/* AI Evaluation Results */}
                   {submission.evaluation && (
                     <div className="space-y-3 rounded-xl border border-blue-500/20 bg-blue-500/5 p-4">
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -961,22 +1115,27 @@ export default function ExaminationDetailsPage() {
                     </div>
                   )}
 
-                  {/* Action buttons */}
+                  {/* AI Evaluation Action */}
                   {status === "pending" && (
                     <button
                       onClick={() => evaluateSubmission(submission.id)}
                       disabled={evaluatingId !== null || reviewingId !== null}
-                      className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                      className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      <BrainCircuit className="h-4 w-4" />
+                      {evaluatingId === submission.id ? (
+                        <RefreshCw className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <BrainCircuit className="h-4 w-4" />
+                      )}
                       {evaluatingId === submission.id
                         ? "Evaluating with AI..."
                         : "Evaluate with AI"}
                     </button>
                   )}
 
+                  {/* Teacher Final Review */}
                   {status === "review_required" && (
-                    <div className="space-y-4 rounded-xl border border-amber-500/30 p-4">
+                    <div className="space-y-4 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
                       <div>
                         <h4 className="font-semibold">
                           Teacher Final Review
@@ -988,11 +1147,15 @@ export default function ExaminationDetailsPage() {
                       </div>
 
                       <div>
-                        <label className="mb-2 block text-sm font-medium">
+                        <label
+                          htmlFor={`final-marks-${submission.id}`}
+                          className="mb-2 block text-sm font-medium"
+                        >
                           Final Marks (optional)
                         </label>
 
                         <input
+                          id={`final-marks-${submission.id}`}
                           type="number"
                           min="0"
                           max={exam.total_marks}
@@ -1005,7 +1168,7 @@ export default function ExaminationDetailsPage() {
                             }))
                           }
                           placeholder={`AI suggested: ${submission.obtained_marks}`}
-                          className="h-11 w-full rounded-lg border bg-background px-4 outline-none focus:ring-2 focus:ring-primary"
+                          className="h-11 w-full rounded-lg border bg-background px-4 outline-none transition focus:ring-2 focus:ring-primary"
                         />
                         <p className="mt-1 text-xs text-muted-foreground">
                           Leave empty to use the AI suggested marks.
@@ -1017,10 +1180,16 @@ export default function ExaminationDetailsPage() {
                           onClick={() =>
                             reviewSubmission(submission.id, "approved")
                           }
-                          disabled={reviewingId !== null}
-                          className="flex h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                          disabled={
+                            reviewingId !== null || evaluatingId !== null
+                          }
+                          className="flex h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
                         >
-                          <Check className="h-4 w-4" />
+                          {reviewingId === submission.id ? (
+                            <RefreshCw className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <Check className="h-4 w-4" />
+                          )}
                           {reviewingId === submission.id
                             ? "Processing..."
                             : "Approve Result"}
@@ -1030,8 +1199,10 @@ export default function ExaminationDetailsPage() {
                           onClick={() =>
                             reviewSubmission(submission.id, "rejected")
                           }
-                          disabled={reviewingId !== null}
-                          className="flex h-11 flex-1 items-center justify-center gap-2 rounded-xl border border-red-500/30 px-4 text-sm font-semibold text-red-600 hover:bg-red-500/10 disabled:opacity-50"
+                          disabled={
+                            reviewingId !== null || evaluatingId !== null
+                          }
+                          className="flex h-11 flex-1 items-center justify-center gap-2 rounded-xl border border-red-500/30 px-4 text-sm font-semibold text-red-600 transition hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           <X className="h-4 w-4" />
                           Reject Result
@@ -1040,6 +1211,7 @@ export default function ExaminationDetailsPage() {
                     </div>
                   )}
 
+                  {/* Approved State */}
                   {status === "approved" && (
                     <div className="flex items-center gap-2 rounded-xl bg-emerald-500/10 p-3 text-sm font-medium text-emerald-700">
                       <CheckCircle2 className="h-5 w-5" />
@@ -1048,6 +1220,7 @@ export default function ExaminationDetailsPage() {
                     </div>
                   )}
 
+                  {/* Rejected State */}
                   {status === "rejected" && (
                     <div className="flex items-center gap-2 rounded-xl bg-red-500/10 p-3 text-sm font-medium text-red-700">
                       <AlertCircle className="h-5 w-5" />
