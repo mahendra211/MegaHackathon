@@ -96,7 +96,7 @@ type ActivityItem = {
 
 async function fetchEndpoint<T>(path: string): Promise<T | null> {
   try {
-    const response = await apiFetch(`http://localhost:8000${path}`);
+    const response = await apiFetch(`http://127.0.0.1:8000${path}`);
 
     if (!response.ok) {
       throw new Error(`Request failed: ${path}`);
