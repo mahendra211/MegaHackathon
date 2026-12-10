@@ -1,3 +1,4 @@
+
 "use client";
 
 import {
@@ -72,7 +73,10 @@ export default function AppSidebar({
           {
             title: "STUDENT",
             items: [
-              { name: "Student Performance", icon: ChartNoAxesCombined },
+              {
+                name: "Student Performance",
+                icon: ChartNoAxesCombined,
+              },
             ],
           },
           {
@@ -81,10 +85,7 @@ export default function AppSidebar({
           },
           {
             title: "GENERAL",
-            items: [
-              { name: "Settings", icon: Settings },
-              { name: "MEGA AI", icon: Sparkles },
-            ],
+            items: [{ name: "Settings", icon: Settings }],
           },
         ]
       : role === "teacher"
@@ -102,10 +103,7 @@ export default function AppSidebar({
             },
             {
               title: "GENERAL",
-              items: [
-                { name: "Settings", icon: Settings },
-                { name: "MEGA AI", icon: Sparkles },
-              ],
+              items: [{ name: "Settings", icon: Settings }],
             },
           ]
         : [
@@ -113,7 +111,10 @@ export default function AppSidebar({
               title: "STUDENT WORKSPACE",
               items: [
                 { name: "Dashboard", icon: LayoutDashboard },
-                { name: "Student Performance", icon: ChartNoAxesCombined },
+                {
+                  name: "Student Performance",
+                  icon: ChartNoAxesCombined,
+                },
               ],
             },
             {
@@ -122,10 +123,7 @@ export default function AppSidebar({
             },
             {
               title: "GENERAL",
-              items: [
-                { name: "Settings", icon: Settings },
-                { name: "MEGA AI", icon: Sparkles },
-              ],
+              items: [{ name: "Settings", icon: Settings }],
             },
           ];
 
@@ -248,11 +246,7 @@ export default function AppSidebar({
                       key={item.name}
                       title={isCollapsed ? item.name : undefined}
                       onClick={() => {
-                        if (item.name === "MEGA AI") {
-                          window.location.href = "/mega-ai";
-                        } else {
-                          onNavigate(item.name);
-                        }
+                        onNavigate(item.name);
                         onClose?.();
                       }}
                       aria-current={isActive ? "page" : undefined}
